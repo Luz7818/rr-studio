@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { extractTextFromFile, MAX_UPLOAD_MB, sectionize } from "@/lib/parse";
-import { sanitizeText } from "@/lib/sanitize";
+import { readUploadPayload, sectionizeAndSanitize } from "@/lib/parse";
 import { getApiContext } from "@/lib/auth";
-import type { Revision, Section } from "@/lib/types";
+import type { Revision } from "@/lib/types";
 
 /** 上传修改稿:解析 + 脱敏后存入 project.revision(不产生 LLM 调用,不计入免费额度) */
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -13,52 +12,29 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!project) return NextResponse.json({ error: "项目不存在" }, { status: 404 });
 
   try {
-    let rawText = "";
-
-    const ct = req.headers.get("content-type") ?? "";
-    if (ct.includes("multipart/form-data")) {
-      const form = await req.formData();
-      const file = form.get("file");
-      if (file && typeof file === "object" && "arrayBuffer" in file) {
-        const f = file as File;
-        if (f.size > MAX_UPLOAD_MB * 1024 * 1024) {
-          return NextResponse.json(
-            { error: `文件超过 ${MAX_UPLOAD_MB}MB 上限,请拆分或压缩后上传` },
-            { status: 400 },
-          );
-        }
-        rawText = await extractTextFromFile(f);
-      }
-    } else {
-      const body = (await req.json()) as { text?: string };
-      rawText = String(body.text ?? "");
+    const uploaded = await readUploadPayload(req);
+    if (!uploaded.ok) {
+      return NextResponse.json({ error: uploaded.error }, { status: uploaded.status });
     }
+    const { rawText } = uploaded.payload;
 
     if (!rawText.trim()) {
       return NextResponse.json({ error: "未提供有效的修改稿内容" }, { status: 400 });
     }
 
-    const parsed = sectionize(rawText);
+    const parsed = sectionizeAndSanitize(rawText);
     if (parsed.sections.length === 0) {
       return NextResponse.json({ error: "解析后未得到有效内容,请检查文件" }, { status: 400 });
     }
 
-    const sections: Section[] = [];
-    const details: Record<string, number> = {};
-    let redactions = 0;
-    for (const sec of parsed.sections) {
-      const { text, report } = sanitizeText(sec.text);
-      redactions += report.redactions;
-      for (const [k, v] of Object.entries(report.details)) {
-        details[k] = (details[k] ?? 0) + v;
-      }
-      sections.push({ ...sec, text });
-    }
-
     const revision: Revision = {
       uploadedAt: new Date().toISOString(),
-      sections,
-      sanitize: { redactions, details, removedAuthorBlock: parsed.authorBlockRemoved },
+      sections: parsed.sections,
+      sanitize: {
+        redactions: parsed.redactions,
+        details: parsed.details,
+        removedAuthorBlock: parsed.authorBlockRemoved,
+      },
       summaryReady: false,
       diff: [],
       overall: "",

@@ -92,6 +92,13 @@ await step("上传稿件(解析+脱敏)", async () => {
   assert(d.project.sections.length >= 4, `sections=${d.project.sections.length}`);
   assert(d.project.sanitize.removedAuthorBlock, "标题页(作者区)应被整体排除");
   assert(d.project.sanitize.redactions >= 1, "正文应至少脱敏 1 处(URL)");
+  // 额度契约回归:plan.used 必须等于「createdAt 以当前 YYYY-MM 开头」的项目数(自然月口径)。
+  // 注:该断言在干净 .data(全部项目均当月)下恒真;上月项目被排除的实质覆盖由
+  // vitest 的 localPlanInfo 用例(src/lib/quota.test.ts)承担,此处仅防契约回退。
+  const list = await json(await fetch(`${BASE}/api/projects`));
+  const ym = new Date().toISOString().slice(0, 7);
+  const monthCount = (list.projects ?? []).filter((p) => String(p.createdAt ?? "").startsWith(ym)).length;
+  assert(list.plan && list.plan.used === monthCount, `plan.used=${list.plan?.used} 与当月项目数 ${monthCount} 不一致`);
 });
 
 await step("文献对标(真实检索)", async () => {

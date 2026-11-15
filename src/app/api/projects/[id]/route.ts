@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isLlmConfigured } from "@/lib/llm";
 import { getApiContext } from "@/lib/auth";
+import { pickThreadInput } from "@/lib/threads";
 import type { ResponseThread, Revision } from "@/lib/types";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -46,9 +47,17 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       if (existing) {
         if (typeof incoming.draft === "string") existing.draft = incoming.draft;
         if (typeof incoming.polished === "string") existing.polished = incoming.polished;
+        if (incoming.verdict === "valid" || incoming.verdict === "invalid" || incoming.verdict === null) {
+          existing.verdict = incoming.verdict ?? undefined;
+        }
+        if (typeof incoming.commitment === "string") {
+          existing.commitment = incoming.commitment.trim() || undefined;
+        }
         existing.updatedAt = new Date().toISOString();
       } else {
-        project.responses.push({ ...incoming, updatedAt: new Date().toISOString() });
+        // 新线程过白名单闸:额外字段不入库,updatedAt 服务端生成
+        const thread = pickThreadInput(incoming);
+        if (thread) project.responses.push(thread);
       }
     }
   }

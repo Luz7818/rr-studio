@@ -4,6 +4,9 @@ import { literatureQueriesPrompt } from "@/lib/prompts";
 import { searchLiterature } from "@/lib/literature";
 import { getApiContext } from "@/lib/auth";
 
+// Vercel 函数时长上限声明(与其余 LLM 路由一致):本路由的外部检索链最坏耗时最长
+export const maxDuration = 60;
+
 /**
  * 文献对标:从稿件标题/摘要提取检索词,检索近三年真实文献
  * (OpenAlex 优先,Semantic Scholar 兜底),存入 project.literature

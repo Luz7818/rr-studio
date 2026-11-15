@@ -14,6 +14,27 @@ export interface PlanInfo {
 
 export const FREE_MONTHLY_LIMIT = 1;
 
+/** 当月 UTC 首日的 ISO 时刻(自然月「已创建稿件数」口径,SaaS 与本地共用) */
+export const monthStartIso = (): string =>
+  new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
+
+export type LocalPlanInfo = Omit<PlanInfo, "tier"> & { tier: "local" };
+
+/**
+ * 本地模式(无 Supabase)的方案信息:used 与 SaaS 同口径——当前自然月已创建稿件数
+ * (按 createdAt 与 monthStartIso 比较,ISO 串字典序即时序),limit 恒 null。
+ * tier 固定「local」字面量:DashboardClient 以 plan.tier !== "local" 控制方案横幅显隐。
+ */
+export function localPlanInfo(projects: ReadonlyArray<{ createdAt: string }>): LocalPlanInfo {
+  const monthStart = monthStartIso();
+  return {
+    tier: "local",
+    used: projects.filter((p) => p.createdAt >= monthStart).length,
+    limit: null,
+    planExpiresAt: null,
+  };
+}
+
 /** Free 方案每月 LLM 分析次数上限(环境变量可覆盖;Pro/Lab 不限) */
 export const FREE_LLM_MONTHLY_LIMIT = Number.isFinite(Number(process.env.FREE_LLM_MONTHLY_LIMIT))
   ? Math.max(0, Number(process.env.FREE_LLM_MONTHLY_LIMIT))
@@ -40,7 +61,7 @@ export async function getPlanInfo(userId: string): Promise<PlanInfo> {
     tier = "free";
   }
 
-  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString();
+  const monthStart = monthStartIso();
   const { count } = await supabase
     .from("projects")
     .select("*", { count: "exact", head: true })

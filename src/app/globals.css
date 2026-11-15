@@ -327,24 +327,53 @@ details[open] .details-body {
   animation: rise-in var(--dur-4) var(--ease-out) both;
 }
 
-/* 弹层进入:rise-in 基础上带 0.98 起步的微缩放(ConfirmDialog 面板) */
-@keyframes pop-in {
+/* rise-in 的横向变体:入场方向由消费方在元素上写 --enter-x 自定义(如 style={{ "--enter-x": "8px" }} 从右入);
+   --enter-x 缺省 0px 时 from 退化为 translateX(0) translateY(6px),与 rise-in 行为完全一致,
+   可作为 rise-in 的「只差方向」替换项。时长用 --dur-3:横移入场的行进距离比纵向 6px 更长,240ms 收得住 */
+@keyframes rise-in-x {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.98);
+    transform: translateX(var(--enter-x, 0px)) translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateX(0) translateY(0);
   }
 }
-.pop-in {
-  animation: pop-in var(--dur-2) var(--ease-out) both;
+.rise-in-x {
+  animation: rise-in-x var(--dur-3) var(--ease-out) both;
 }
 
+/* 可中断入场基类:只给「交互后才挂载」的弹层用(ConfirmDialog 等)。
+   分层根因:globals 自定义类不在 @layer 内,优先级恒高于 @layer utilities 里的工具类;
+   若这里写 transition 简写,其内含的时长会压过消费方退场的 duration-(--dur-1)=120ms,
+   退场变慢,且 JS 卸载延时(如 ConfirmDialog 的 EXIT_MS=130)会在过渡中途硬切。
+   因此只写长手属性 + timing-function,时长由消费方 Tailwind duration-(--dur-*) 工具类
+   单点提供(入场 --dur-2,退场 --dur-1)。
+   gotcha(Josh Comeau):transition 对首次渲染同样生效——挂在常驻元素上,首屏所有元素
+   都会播一遍入场。此类只许挂在交互后才出现的弹层上,禁止全局套。
+   起步值由 @starting-style 定义(元素插入时的过渡起点);旧引擎不支持该规则时退化为直显 */
+.enter-fade {
+  transition-property: opacity, transform;
+  transition-timing-function: var(--ease-out);
+}
+.enter-fade-overlay {
+  transition-property: opacity;
+  transition-timing-function: var(--ease-out);
+}
+@starting-style {
+  .enter-fade {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  .enter-fade-overlay {
+    opacity: 0;
+  }
+}
 /* 键盘触发的状态变化不加动画(DESIGN 动效纪律):容器标 data-still 时,
-   其内 rise-in/stagger 一律直显——数字键 1–7 切页签走这条路 */
+   其内 rise-in/rise-in-x/stagger 一律直显——数字键 1–7 切页签走这条路 */
 [data-still="true"] .rise-in,
+[data-still="true"] .rise-in-x,
 [data-still="true"] .stagger {
   animation: none;
 }
@@ -402,6 +431,21 @@ details[open] .details-body {
   vertical-align: -0.125em;
 }
 
+/* 进行中呼吸点:比 spinner 更轻的「还在跑」状态提示,只动 opacity。
+   曲线 var(--ease-in)= linear 语义位(循环/进度类一律 linear);时长豁免:2s 是循环周期,
+   不属四档时长阶梯(同 shimmer 1.5s 口径)。
+   循环动效登记清单(全仓循环动效止于此):shimmer(骨架白光 1.5s)/ spinner(按钮内联 0.6s)/
+   page-deco 极光漂移(26s)/ float-soft(-xs)(落地页漂浮 5.5-7.5s)/ 呼吸点(2s)。
+   同屏口径:spinner 属按钮内联、shimmer 属骨架,可与呼吸点同屏;呼吸点每视图至多一个 */
+@keyframes pulse-soft {
+  50% {
+    opacity: 0.35;
+  }
+}
+.pulse-dot {
+  animation: pulse-soft 2s var(--ease-in) infinite;
+}
+
 /* 图标状态切换弹跳(复制成功等),从 0.6 起跳不透明度不变 */
 @keyframes icon-pop {
   from {
@@ -413,6 +457,34 @@ details[open] .details-body {
 }
 .icon-pop {
   animation: icon-pop var(--dur-3) var(--ease-out);
+}
+
+/* 「已保存」回执的全生命周期:一段动画包办入场→停留→退场,消费方免再写两个 setTimeout。
+   分段换算:入场 0→8% = 128ms(≈--dur-1 档)、退场 88%→100% = 192ms(≈--dur-2 档),
+   均落在四档阶梯语义内且退场快于入场;总时长 1.6s 属「停留」豁免(同 shimmer 1.5s 先例——
+   停留窗口不是微交互时长,不收进 120-300 四档)。
+   同步依赖(防单边漂移,改这里必须同步改那两处,反之亦然):本总时长与 Workspace.tsx
+   的两处 1600ms 写死绑定——:642(setTimeout 1600 收 titleSaved,渲染点 :648)与
+   :505(saveThread 内 setTimeout 1600,渲染点 :1272) */
+@keyframes receipt-cycle {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  8% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  88% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.receipt-cycle {
+  animation: receipt-cycle 1.6s var(--ease-out) both;
 }
 
 /* 营销页滚动显现(Reveal 组件):进入视口后过渡,transform/opacity 专用。

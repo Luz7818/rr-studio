@@ -532,3 +532,116 @@
   PATCH 契约 curl 实测:adopted 数组回写/title 持久化/revision:null 清空均 200,
   已删项目 PATCH 404 `{error:项目不存在}`(UI 回滚分支所依赖的服务器语义)。
   浏览器级点击回滚路径未验(本环境无交互通道),回滚逻辑为组件闭包内纯状态还原。
+
+## 2026-11-13 · v1.0.0 正式版:LLM 韧性、持久化正确性与错误响应收口,动效体系二轮深修
+
+首个正式版节点。后端一批「韧性 + 正确性 + 错误形状」收口,前端动效体系在令牌归仓
+(v0.20/批2)之上做全局类与组件级深修;`package.json` version 从 0.1.0(初仓残留,
+从未随版本走)对齐至 1.0.0。
+
+- **后端 · lib/llm(LLM 客户端)韧性规格三件**:
+  ①重试规格写死:网络层错误与 429/500/502/503/504 状态码统一为「至多重试 2 次(共 3 次
+  尝试),退避 1.5s→3s」。原网络层 `NETWORK_RETRIES=2` 实为 1 次重试、单档 1.5s——统一成
+  2 次重试是对现有网络错误路径的显式行为变更(本项明示接受);`!res.ok` 直抛改为仅上述
+  五状态码重试,其余 4xx(400/401/403 等语义错)保持立即抛、不重试。背景:一次限速即
+  整段失败,8+ 段 critique 逐段调用下尤甚。②默认超时 180s→55s 并支持 `LLM_TIMEOUT_MS`
+  环境变量覆盖:全部 LLM 路由 maxDuration=60(如 critique/route.ts:11),180s 客户端超时
+  在 serverless 上永远等不到结果就被平台杀;本地慢端点可显式调高,不受影响。③导出
+  `mapWithConcurrency(items, limit, fn)` 有界并发纯助手(结果保序、单项失败不吞其余结果),
+  供生成编排吞吐项的 critique 逐段与文献多查询复用。不新增依赖。
+- **后端 · api/projects 路由族 + lib/parse + lib/quota**:
+  ①去重:projects POST 与 revision POST 重复约 40 行「multipart/JSON 取文 + MAX_UPLOAD_MB
+  闸」与「sectionize + 逐节脱敏聚合」抽为 parse.ts 导出的 `readUploadPayload(req)` 与
+  `sectionizeAndSanitize(text)` 两函数,两路由改调用——上传闸口与脱敏口径单点收口。
+  ②本地额度口径修正(tier 契约定死):GET 本地分支原 `used: projects.length` 是累计篇数,
+  违反 quota.ts `PlanInfo.used`「当前自然月已创建稿件数」契约——quota.ts 抽出
+  `monthStartIso()`(getPlanInfo 内联逻辑收口复用)并新增 `localPlanInfo(projects)`,
+  used = createdAt ≥ 当月 UTC 首日的篇数,GET 本地分支改用。tier 一律保持「local」字面量
+  不动:DashboardClient 以 `plan.tier !== "local"` 控制方案横幅显隐,tier 改成 free/pro
+  会让本地模式误出横幅——本决策明确规避该回归;本地 plan.used 现无 UI 消费,此项是
+  API 契约对齐而非 UI 修复,收益定位如实。③smoke:在既有「上传稿件」步内补断言
+  `plan.used === createdAt 以当前 YYYY-MM 开头的项目数`,步数保持 18(冒烟自检 18/18
+  基线不动);该断言在干净 .data(全部项目均当月)下恒真(明示),上月混入的实质覆盖
+  由 vitest localPlanInfo 用例承担,smoke 仅作契约回归;验证命令 `LLM_API_KEY= npm run smoke`
+  (原稿 LLE 笔误更正)。
+- **后端 · api 线程写路径(PATCH 白名单)**:两个 PATCH 的新线程分支原是整包
+  `project.responses.push({ ...incoming, updatedAt })`,客户端可注入任意额外字段入库并随
+  GET 回读(存量线程合并已有白名单)。新建 lib/threads.ts 导出
+  `pickThreadInput(incoming): ResponseThread | null`——白名单挑取
+  commentId/reviewer/type/commentText/draft/polished/verdict/commitment 并归一类型
+  (非法 type 归「minor」,verdict 只收 valid/invalid/缺省,updatedAt 一律服务端生成),
+  commentId 缺失返回 null;responses/route.ts 与 [id]/route.ts 新线程 push 一律过闸;
+  同时 [id]/route.ts 的存量合并(原只合并 draft/polished)补齐 verdict/commitment 两字段,
+  与 responses/route.ts 对齐。
+- **后端 · lib/store + lib/share(本地持久化正确性)**:
+  ①localStore.save 原裸 `fs.writeFile`,并发 PATCH 期间读者可能读到半截 JSON——改
+  「同目录唯一临时名 `.<id>.<randomUUID()>.tmp` 写入 + `fs.rename` 原子替换」:唯一后缀
+  保证并发写者互不截断/互不 rename 对方半成品(定名 `<id>.json.tmp` 会两个写者互踩,
+  Windows 上还会 EPERM);Windows 下 rename 目标被读句柄打开可能 EPERM,10ms 后重试一次
+  兜底;导出 `createLocalStore(root)` 工厂使根目录可注入(`localStore = createLocalStore(DATA_ROOT)`
+  行为不变)以支撑测试。②index.json 丢失更新修复(手段与症状对齐:addToIndex 是读-改-写,
+  tmp+rename 只消撕裂读、不消「后写者整包覆盖先写者 token」的丢项,锁是必须的):新增
+  `withIndexLock(root, fn)`——`fs.open(lockPath, "wx")` 独占创建取锁(wx/O_EXCL 在 Windows
+  同样生效),25ms 轮询至 2s 超时(超时抛错走请求 500;崩溃残留的陈旧锁以 mtime>5s 判定
+  接管),finally unlink 释放;createShare 本地分支的「读 index→加 token→写回」整体置于
+  锁内,写回用唯一 tmp+rename。③过期清扫(修全,不只当前项目):createShare 本地分支
+  获锁后对 index 全部 token(跨项目)清扫——expiresAt 已过期或 revokedAt 非空即删记录
+  文件并从 index 剪除悬挂项(否则 TTL 之上再无清理,.data/shares 永久堆积);清扫整体
+  try/catch,fs 失败仅跳过本次清扫、绝不阻断创建主流程;redeemShare/listShares 的
+  404 防探测语义不变。
+- **后端 · api 认证与导出(错误响应形状)**:①login 路由原直接透传 Supabase 英文
+  error.message——lib/auth.ts 新增 `mapAuthError(message)` 纯函数,把 Invalid login
+  credentials/Email not confirmed/请求频率超限等常见串映射为中文,未识别串原样返回
+  (保留排查线索)。②五个导出路由实查均无 try/catch(critique/cover-letter/response-letter/
+  seminar-pptx 的文档构建+打包段与 citations 纯文本路由同样裸奔)——文档构建+打包段包
+  try/catch,失败返回 `{error}` JSON 500,不再落 HTML 错误页(导出是一律 `<a href>`
+  直链导航,HTML 500 会整页打断工作台)。
+- **后端 · api/critique + lib/literature(生成编排吞吐)**:①critique 逐段串行
+  for-await(每段一次 chatJSON,8+ 段论文极易顶满 maxDuration=60 而整段超时)——改用
+  mapWithConcurrency 以并发 3 跑段级任务,段间错误隔离(errors.push)与 llmCalls 计数
+  不变,末尾字段级回写不变。②searchLiterature 三条查询串行(单查询 OpenAlex 20s +
+  S2 兜底 20s 最坏 120s)——查询间用同一助手并行,每查询内部 OpenAlex→S2 兜底次序与
+  去重/被引排序不变。③literature 路由补 `export const maxDuration = 60`——此前全仓
+  LLM 路由(grep 实证 9 处)唯它缺席,而它恰是最坏耗时最长的外部检索链;依赖
+  mapWithConcurrency 来自 llm 韧性项,本项晚于其落地。
+- **前端 · 动效基础(令牌扩展 + 全局动效类 + 共享组件收编 + lint 门禁):8 处**。
+  globals.css 新增全局动效类:`rise-in-x`(rise-in 横移变体,入场方向由消费方写
+  `--enter-x` 自定义,缺省退化为 rise-in 同行为)、`enter-fade`/`enter-fade-overlay`
+  (@starting-style 可中断入场基类:只写 transition-property/timing-function 长手属性,
+  时长由消费方 `duration-(--dur-*)` 单点提供——分层根因是 globals 自定义类优先级恒高于
+  @layer utilities,若写 transition 简写会压过消费方退场时长;gotcha:transition 对首次
+  渲染同样生效,此类只许挂在交互后才出现的弹层上,禁止全局套)、`.pulse-dot` 呼吸点
+  (2s 循环周期豁免四档阶梯,曲线用 --ease-in=linear 语义位,与 shimmer/spinner/极光/
+  漂浮同登循环动效登记清单)、`.receipt-cycle`(「已保存」回执全生命周期:一段动画
+  0→8%→88%→100% 包办入场→停留→退场,分段换算落 --dur-1/--dur-2 语义,总时长 1.6s 属
+  「停留」豁免,与 Workspace 两处 1600ms 写死互为同步约束);pop-in 退役。
+  共享组件收编:ConfirmDialog 入退场迁 .enter-fade(退场 120ms 落在 EXIT_MS=130 卸载窗口
+  内,不硬切;scale 写进 transform 才落 transition);Uploader 拖拽高亮改 dragenter/leave
+  计数(drag 事件在子元素间成对触发会闪断一帧)+ 拖住整块 `scale-[0.995]` 一沉的接住感;
+  Landing 漂浮/倾斜分层(float-y 在外层持续占用 transform 会按级联规则覆盖 hover 声明,
+  倾斜放内层才能叠加)。lint 门禁:eslint ignores 补 `.zcode/**`(动态工作流会话草稿
+  不计入 0 告警基线)。
+- **前端 · 工作台动效深修(来源弹层 + 方向页签 + 回执生命周期 + 列表焦点线 + 呼吸点):6 处**。
+  分享来源弹层 origin-top 沿触发方向展开 + 链接改可点 `<a>` 带 hover 与 title;页签方向
+  感知:新旧页签 TABS 索引差 → `--enter-x: ±8px`,rise-in-x 只指方向不抢内容,键盘 1–7
+  切签仍 data-still 直跳;「已保存」回执(标题 + 线程两处)迁 .receipt-cycle,免再写
+  两个 setTimeout;Critique 列表焦点竖条(常态 scaleY(0)、hover 自上向下生长,替代
+  hover 底色——一个交互时刻一个动效主体,采纳行 emerald 底为语义色零动画);流水线
+  步骤徽章当前步挂呼吸点(「进行中」),完成瞬间 Check 以 icon-pop 接棒;CopyButton
+  Copy/Check 恒尺寸叠放交叉淡切(高频回执不卸载重挂、容器不跳,icon-pop 让位给低频的
+  流水线完成时刻)。另有标题输入失焦 scrollLeft 归零小修(光标停在尾部截断态的观感)。
+- **前端 · 洞察页数字与数据条同节奏编排(归一,零新增动效):1 处**。页内
+  `RHYTHM_MS = 600` 归一 useCountUp 默认时长与 .bar-fill 的 CSS 过渡时长(0.6s/
+  var(--ease-out)),同帧挂载同帧起步;注释双向同步约束(单边改时长须两处同步)。
+- changelog 页补 v1.0.0 用户视角条目(后端韧性/错误文案/并发正确性 + 动效质感)。
+- 文档对账:AGENTS 当前状态表(83 用例)、TESTING 分层表与固定验证表、README 已知边界
+  (单测不再只覆盖纯函数)、ARCHITECTURE(lib 表增 threads 行,llm/store/share/quota/auth
+  职责描述随实现更新)、DESIGN 动效节与交互组件节(新全局类/呼吸点/回执/焦点竖条/
+  弹层基类登记)、TODO(P4 测试层条目对账)。
+- 验证:lint 0 告警 0 错误、vitest 83/83(parse 15 + sanitize 7 + citations 13 + share 14 +
+  threads 9 + llm 10 + quota 5 + auth 4 + literature 3 + store 3,10 文件)、生产构建通过
+  (25 API 路由 + 10 页面,0 警告)、演示模式 smoke 18/18(自起 `next start -p 3123`
+  实测,.env.local 暂移强制演示模式、验后还原;带真实 key 的首轮 10/18 为校园网 WAF
+  HTTP 420 拦截,属已知坑非本轮回归)。真实 LLM 模式 smoke 未跑(当前环境校外访问
+  高校端点被拦);浏览器级动效目检未做(本环境无交互通道),动效行为以 CSS/组件源码
+  与既有断言为准。

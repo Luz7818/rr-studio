@@ -9,7 +9,7 @@ Next.js 16 App Router 单体全栈:同一进程承载 React 页面(Static/PPR)�
 
 - **请求线**:浏览器 → `src/proxy.ts`(SaaS 模式下校验会话、放行公开页)→ 页面或 API →
   `getApiContext()`(鉴权 + 选存储)→ 存储 → 响应。
-- **LLM 线**:API 路由 → `lib/llm.ts`(OpenAI 兼容 chat,超时/网络重试/WAF 识别)→
+- **LLM 线**:API 路由 → `lib/llm.ts`(OpenAI 兼容 chat,统一超时/重试规格/WAF 识别/有界并发)→
   `lib/prompts.ts` 提示词 → `jsonrepair` 兜底解析 → 结果并入 Project → 存储落盘。
 
 关键决策(变更需在 `HISTORY.md` 记录缘由):
@@ -31,14 +31,17 @@ src/
 ├── app/                  页面与 API(App Router 约定)
 │   ├── api/              25 个 Route Handler,见下表
 │   ├── auth/callback/    邮箱确认回调(code 换 session)
+│   ├── changelog/        更新日志页(公开)
+│   ├── guide/            使用指南页(公开)
 │   ├── insights/         审稿洞察页
 │   ├── login/ signup/    认证页
 │   ├── pricing/          定价页(公开)
+│   ├── privacy/          隐私说明页(公开)
 │   ├── projects/[id]/    流水线工作台(7 页签)
 │   ├── s/[token]/        只读分享页(公开,token 校验不过 404)
 │   ├── layout.tsx        根布局:侧栏外壳 + 元数据/OG
 │   └── page.tsx          首页:本地模式=仪表盘,SaaS 未登录=落地页
-├── components/           AppShell / Dashboard / Uploader / Landing / FooterYear
+├── components/           可复用 UI(16 个,逐个职责见 docs/PAGE-STRUCTURE.md 组件表)
 ├── lib/                  核心逻辑(见下)
 ├── types/                mammoth 类型 shim
 └── proxy.ts              Next 16 路由保护(middleware 新名)
@@ -49,17 +52,18 @@ src/
 | 模块 | 职责 |
 |---|---|
 | `types.ts` | 全部领域类型;`Project` 是中心文档 |
-| `parse.ts` | PDF/DOCX/文本 → 章节(IMRaD 启发式) |
+| `parse.ts` | PDF/DOCX/文本 → 章节(IMRaD 启发式);`readUploadPayload`(multipart/JSON 取文 + 大小闸)与 `sectionizeAndSanitize`(切分+逐节脱敏)供上传类路由共用 |
 | `sanitize.ts` | 敏感信息打码规则与报告 |
-| `llm.ts` | OpenAI 兼容客户端;`LLM_EXTRA_BODY`;jsonrepair;重试 |
+| `llm.ts` | OpenAI 兼容客户端;`LLM_EXTRA_BODY`;jsonrepair;统一重试规格(网络错与 429/500/502/503/504 重试 2 次,语义 4xx 不重试)、默认 55s 超时(`LLM_TIMEOUT_MS` 可覆)、`mapWithConcurrency` 有界并发 |
 | `prompts.ts` | 全部提示词与 persona 定义 |
 | `mocks.ts` | 演示模式占位实现 |
-| `store.ts` | `ProjectStore` 接口 + 本地文件/Supabase 双实现 |
-| `auth.ts` | `getApiContext()`:API 统一鉴权入口 |
-| `quota.ts` | 方案读取与免费额度(自然月) |
-| `literature.ts` | OpenAlex/Semantic Scholar 检索、摘要重建、去重排序 |
+| `store.ts` | `ProjectStore` 接口 + 本地文件/Supabase 双实现;本地写经 `atomicWriteJson`(唯一 tmp + rename)原子替换,`createLocalStore(root)` 工厂根目录可注入 |
+| `threads.ts` | `pickThreadInput`:PATCH 新线程白名单闸(挑取白名单字段并归一类型,commentId 缺失返回 null) |
+| `auth.ts` | `getApiContext()`:API 统一鉴权入口;`mapAuthError` 登录错误文案中文化 |
+| `quota.ts` | 方案读取与免费额度(自然月);`monthStartIso` + `localPlanInfo` 本地口径 |
+| `literature.ts` | OpenAlex/Semantic Scholar 检索(多查询并行,单查询内 OpenAlex→S2 兜底)、摘要重建、去重排序 |
 | `citations.ts` | 引用导出三纯函数(BibTeX/APA/GB-T 7714),期望值与 CSL 实渲染对拍 |
-| `share.ts` | 报告分享:create/redeem/revoke/list 双实现 + 只读投影白名单(404 防探测语义) |
+| `share.ts` | 报告分享:create/redeem/revoke/list 双实现 + 只读投影白名单(404 防探测语义);本地 `withIndexLock` 互斥锁 + 过期/撤销跨项目清扫 |
 | `supabase/server.ts` | SSR 客户端工厂 |
 
 ## API 路由一览

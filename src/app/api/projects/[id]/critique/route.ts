@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
-import { chatJSON, isLlmConfigured } from "@/lib/llm";
+import { chatJSON, isLlmConfigured, mapWithConcurrency } from "@/lib/llm";
 import { critiquePrompt } from "@/lib/prompts";
 import { mockCritique } from "@/lib/mocks";
 import { getApiContext } from "@/lib/auth";
@@ -53,7 +53,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const errors: string[] = [];
   let llmCalls = 0;
 
-  for (const sec of targets) {
+  // 段级并发 3:8+ 段论文逐段串行极易顶满 maxDuration=60 整段超时;
+  // mapWithConcurrency 结果保持原序,段间错误隔离(errors.push)与 llmCalls 计数口径不变
+  const perSection = await mapWithConcurrency(targets, 3, async (sec) => {
     try {
       let raw: RawItem[];
       if (isLlmConfigured()) {
@@ -66,9 +68,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         // 演示模式也让口径可体感:gentle 只保留前 2 条高信号示例
         if (intensity === "gentle") raw = raw.slice(0, 2);
       }
+      const converted: CritiqueItem[] = [];
       for (const r of raw) {
         if (!r.comment || !r.suggestion) continue;
-        items.push({
+        converted.push({
           id: randomUUID(),
           section: sec.heading,
           severity: asSeverity(r.severity),
@@ -79,10 +82,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
           adopted: false,
         });
       }
+      return converted;
     } catch (e) {
       errors.push(`${sec.heading}: ${e instanceof Error ? e.message : "分析失败"}`);
+      return [];
     }
-  }
+  });
+  items.push(...perSection.flat());
 
   if (items.length === 0 && errors.length > 0) {
     return NextResponse.json({ error: `Critique 生成失败: ${errors[0]}` }, { status: 502 });

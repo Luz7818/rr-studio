@@ -38,6 +38,9 @@ LLM_MODEL=glm-4.6
 - 高校自建端点(如东南大学 `https://openapi.seu.edu.cn/v1`,需校园网/VPN,并按需设
   `LLM_EXTRA_BODY={"response_format": null, "enable_thinking": false}`)
 
+本地端点特别慢时,可设 `LLM_TIMEOUT_MS` 调高单次请求超时(默认 55 秒——与全部 LLM 路由
+60 秒的平台执行上限对齐,线上调高无意义,仅自托管场景按需)。
+
 ## 五分钟验证一条流水线
 
 1. 首页「新建稿件」→ 粘贴一段带 `Abstract` / `1. Introduction` 等标题的英文文本 → 上传。

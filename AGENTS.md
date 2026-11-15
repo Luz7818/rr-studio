@@ -116,7 +116,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 |---|---|---|
 | 冒烟自检 | 18/18 项通过(演示模式与真实 LLM 模式同套件;含实例指纹前置自检,目标非本应用即拒绝执行) | `LLM_API_KEY= npm run smoke` |
 | 静态检查 | eslint 0 告警 0 错误 | `npm run lint` |
-| 单元测试 | parse/sanitize/citations/share 41 个用例全绿(citations 含 CSL 实渲染对拍基准,share 含 404 防探测语义) | `npm test` |
+| 单元测试 | 10 个文件 83 个用例全绿:parse/sanitize/citations/share/threads/llm/quota/auth/literature/store(citations 含 CSL 实渲染对拍基准,share 含 404 防探测语义与 index 并发锁,llm 含重试节奏 fake timers,store 含原子写并发) | `npm test` |
 | 生产构建 | 通过,25 个 API 路由 + 10 个页面 | `npm run build`(`find src/app/api -name route.ts` 输出 25 行) |
 | CI | GitHub Actions:lint + test + build + 演示模式 smoke | `.github/workflows/ci.yml` |
 | 远端 | `Luz7818/rr-studio`(推送后 CI 自动跑) | `git remote -v` |

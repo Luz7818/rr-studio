@@ -153,15 +153,19 @@ export default function Landing() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/showcase-review.png" alt="" width={1600} height={1000} loading="lazy" className="block h-auto w-full" />
           </div>
-          <div className="float-soft relative overflow-hidden rounded-2xl border border-accent/25 bg-white shadow-2xl shadow-accent/15 transition-transform duration-(--dur-4) [transform:perspective(1400px)] hover:[transform:perspective(1400px)_rotateX(1.5deg)_rotateY(-2deg)]">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/showcase-response.png"
-              alt="R&R Studio 工作台:审稿意见逐条打磨为正式回复,支持裁决与修改承诺"
-              width={1600}
-              height={1000}
-              className="block h-auto w-full"
-            />
+          {/* 漂浮/倾斜分层:float-y 在外层持续占用 transform,同一元素上运行中的
+              CSS 动画会按级联规则覆盖 hover 声明,倾斜放内层才能叠加生效 */}
+          <div className="float-soft">
+            <div className="relative overflow-hidden rounded-2xl border border-accent/25 bg-white shadow-2xl shadow-accent/15 transition-transform duration-(--dur-4) ease-(--ease-out) [transform:perspective(1400px)] hover:[transform:perspective(1400px)_rotateX(1.5deg)_rotateY(-2deg)]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/showcase-response.png"
+                alt="R&R Studio 工作台:审稿意见逐条打磨为正式回复,支持裁决与修改承诺"
+                width={1600}
+                height={1000}
+                className="block h-auto w-full"
+              />
+            </div>
           </div>
           <span className="card-shadow float-soft-slow absolute -left-4 top-10 hidden rounded-full bg-ink px-3.5 py-1.5 text-xs font-medium text-white sm:block">
             三位 AI 审稿人

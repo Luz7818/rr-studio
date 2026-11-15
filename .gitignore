@@ -43,3 +43,6 @@ next-env.d.ts
 
 # local data store (self-use stage)
 /.data/
+
+# gui test screenshots (runtime artifacts, see gui-test-screenshots/README.md: 不入库)
+/gui-test-screenshots/

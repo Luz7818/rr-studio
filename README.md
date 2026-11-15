@@ -42,7 +42,7 @@ npm run dev
 | `src/` | 全部源码:`app/`(页面与 API)、`components/`、`lib/`(解析/脱敏/LLM/存储/配额) |
 | `scripts/` | 交付自检脚本 `smoke.mjs` |
 | `supabase/` | SaaS 模式的建表迁移 SQL |
-| `docs/` | 上手、架构、代码/测试/Git 规范 |
+| `docs/` | 上手、架构、部署、页面结构、代码/测试/Git 规范 |
 
 每块负责什么的细节在各目录的 `README.md`,整棵树的入口见 [目录说明](目录说明.md)。
 
@@ -57,9 +57,10 @@ npm run dev
 - **校外访问高校 LLM 端点被 WAF 拦截**(HTTP 420):换公共供应商或连校园网,应用会给出明确报错。
 - **文献对标依赖开放检索 API**:OpenAlex/Semantic Scholar 不可达时审稿退回无文献依据模式
   (不联网也能跑,但审稿人不再引用真实论文)。
-- **单元测试只覆盖纯函数**:parse/sanitize/citations 有 vitest 用例(`npm test`,citations 的
-  期望值是 CSL 官方样式实渲染对拍基准);LLM 调用链的函数级回归
-  仍靠 18 步端到端 smoke(见 [docs/TESTING.md](docs/TESTING.md))。
+- **单测不真调模型、不做语义断言**:10 个模块 83 个 vitest 用例(`npm test`;citations 的
+  期望值是 CSL 官方样式实渲染对拍基准,llm/store/share 等依赖一律注入 mock/fake timers,
+  覆盖重试节奏、原子写、并发锁等函数级行为);真调模型的语义质量仍靠 18 步端到端
+  smoke 与人工抽检(见 [docs/TESTING.md](docs/TESTING.md))。
 - **双栏 PDF 公式密集稿解析质量有限**:unpdf 按文本流抽取,复杂排版可能切节不准,建议粘贴文本兜底。
 - **SaaS 模式 LLM 次数限额**:Free 每月默认 60 次(`FREE_LLM_MONTHLY_LIMIT`),需在 Supabase
   重跑 `supabase/migration.sql` 建 `llm_usage` 表后生效;本地/演示模式不限额。
@@ -73,7 +74,7 @@ npm run dev
 
 ## 许可与引用
 
-未设开源许可证(个人项目,默认保留所有权利)。引用格式:`R&R Studio, https://github.com/Luz7818`(远端待配)。
+未设开源许可证(个人项目,默认保留所有权利)。引用格式:`R&R Studio, https://github.com/Luz7818`。
 
 ---
 

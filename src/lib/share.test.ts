@@ -1,7 +1,7 @@
 import { promises as fs } from "fs";
 import { tmpdir } from "os";
 import path from "path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   clampTtlDays,
   createShare,
@@ -197,5 +197,56 @@ describe("sanitizeForShare 投影纯度", () => {
     expect("reviews" in out).toBe(false);
     expect("revision" in out).toBe(false);
     expect(out.title).toBe("Shared Report Fixture");
+  });
+});
+
+describe("index.json 并发正确性(withIndexLock)", () => {
+  it("两个 createShare 经 Promise.all 并发:index 两个 token 俱在且两记录均可兑换(封杀后写者整包覆盖丢项)", async () => {
+    const [a, b] = await Promise.all([
+      createShare(USER, PROJECT.id, undefined, root),
+      createShare(USER, PROJECT.id, undefined, root),
+    ]);
+    expect(a.token).not.toBe(b.token);
+    const idx = JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")) as Record<string, string[]>;
+    const tokens = idx[PROJECT.id] ?? [];
+    expect(tokens).toContain(a.token);
+    expect(tokens).toContain(b.token);
+    expect(await redeemShare(a.token, root)).not.toBeNull();
+    expect(await redeemShare(b.token, root)).not.toBeNull();
+  });
+
+  it("跨项目清扫:A 项目过期记录被删且 index 悬挂项剪除,B 有效记录完好,C 正常创建", async () => {
+    const expired = await createShare(USER, PROJECT.id, undefined, root);
+    await expireRecord(expired.token);
+    const projectB = "44444444-4444-4444-8444-444444444444";
+    const live = await createShare(USER, projectB, undefined, root);
+    const projectC = "55555555-5555-5555-8555-555555555555";
+    const fresh = await createShare(USER, projectC, undefined, root); // 触发跨项目清扫
+
+    await expect(fs.access(path.join(root, `${expired.token}.json`))).rejects.toThrow();
+    const idx = JSON.parse(await fs.readFile(path.join(root, "index.json"), "utf8")) as Record<string, string[]>;
+    expect(idx[PROJECT.id] ?? []).not.toContain(expired.token);
+    expect(idx[projectB] ?? []).toContain(live.token);
+    expect(idx[projectC] ?? []).toContain(fresh.token);
+    // B 完好 / C 正常创建:记录文件在且内容完整(兑换语义见上方并发用例)
+    expect((await readRecord(live.token)).projectId).toBe(projectB);
+    expect((await readRecord(fresh.token)).projectId).toBe(projectC);
+  });
+
+  it("清扫失败不阻断:unlink 抛错时 createShare 仍正常返回记录", async () => {
+    const expired = await createShare(USER, PROJECT.id, undefined, root);
+    await expireRecord(expired.token);
+    const unlinkSpy = vi.spyOn(fs, "unlink").mockRejectedValue(new Error("boom"));
+    try {
+      const rec = await createShare(USER, "66666666-6666-4666-8666-666666666666", undefined, root);
+      expect(validShareToken(rec.token)).toBe(true);
+      const stored = await readRecord(rec.token);
+      expect(stored.projectId).toBe("66666666-6666-4666-8666-666666666666");
+      expect(stored.revokedAt).toBeNull();
+    } finally {
+      unlinkSpy.mockRestore();
+      // 锁释放的 unlink 也被 spy 吞掉:手动清走,不污染后续用例
+      await fs.unlink(path.join(root, "index.lock")).catch(() => {});
+    }
   });
 });

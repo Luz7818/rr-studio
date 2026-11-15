@@ -1,3 +1,5 @@
+import { mapWithConcurrency } from "./llm";
+
 export interface LiteratureRef {
   title: string;
   /** 作者显示名全称(缺省/旧数据无此字段 → 引用导出按无作者规则降级) */
@@ -111,7 +113,9 @@ export async function searchLiterature(queries: string[]): Promise<LiteratureSea
   const merged: LiteratureRef[] = [];
   let source = "OpenAlex";
 
-  for (const query of queries.slice(0, 3)) {
+  // 查询间并行(≤3 条):单查询 OpenAlex 20s + S2 兜底 20s,串行最坏 120s,并行压到最坏一条链的耗时;
+  // 每查询内部 OpenAlex→S2 兜底次序与错误记录口径不变,结果按原序合并
+  const perQuery = await mapWithConcurrency(queries.slice(0, 3), 3, async (query) => {
     let papers: LiteratureRef[] = [];
     try {
       papers = await searchOpenAlex(query, fromYear);
@@ -124,8 +128,9 @@ export async function searchLiterature(queries: string[]): Promise<LiteratureSea
         errors.push(`S2(${query.slice(0, 40)}): ${e2 instanceof Error ? e2.message : "failed"}`);
       }
     }
-    merged.push(...papers);
-  }
+    return papers;
+  });
+  merged.push(...perQuery.flat());
 
   const seen = new Set<string>();
   const papers = merged

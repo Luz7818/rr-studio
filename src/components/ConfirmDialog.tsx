@@ -6,7 +6,9 @@ const EXIT_MS = 130;
 
 /**
  * 受控确认弹窗:替代原生 window.confirm。Escape / 点遮罩取消,Enter 确认
- * (确认按钮持有焦点)。入场 pop-in、退场淡出;Tab 在弹窗内循环;
+ * (确认按钮持有焦点)。入场/退场走 globals 的 .enter-fade 过渡(可中断,重开不重播起点);
+ * 入场 duration-(--dur-2)=180ms、退场 duration-(--dur-1)=120ms,退场快于入场,
+ * 120ms 过渡在 EXIT_MS=130 的卸载窗口内完成、不硬切。Tab 在弹窗内循环;
  * 开启期间锁定背景滚动。reduced-motion 时跳过退场等待直接关。
  */
 export default function ConfirmDialog({
@@ -96,7 +98,7 @@ export default function ConfirmDialog({
       <button
         aria-label="取消"
         onClick={() => requestClose(onCancel)}
-        className={`absolute inset-0 cursor-default bg-ink/25 backdrop-blur-[2px] transition-opacity duration-(--dur-1) ${
+        className={`enter-fade-overlay absolute inset-0 cursor-default bg-ink/25 backdrop-blur-[2px] duration-(--dur-1) ${
           closing ? "opacity-0" : "opacity-100"
         }`}
       />
@@ -105,8 +107,12 @@ export default function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`relative w-full max-w-sm rounded-xl border border-line bg-white p-6 shadow-xl shadow-ink/10 transition-[opacity,transform] duration-(--dur-1) ${
-          closing ? "scale-[0.98] opacity-0" : "pop-in"
+        className={`enter-fade relative w-full max-w-sm rounded-xl border border-line bg-white p-6 shadow-xl shadow-ink/10 ${
+          closing
+            ? // 退场:120ms 淡出 + 微缩(scale 写成 transform 才落在 .enter-fade 的
+              // transition-property: opacity, transform 里;scale-[0.98] 是独立 scale 属性,不会动)
+              "opacity-0 [transform:scale(0.98)] duration-(--dur-1)"
+            : "duration-(--dur-2)"
         }`}
       >
         <h3 id={titleId} className="text-base font-semibold tracking-tight">

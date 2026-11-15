@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sectionize } from "./parse";
+import { MAX_UPLOAD_MB, readUploadPayload, sectionize, sectionizeAndSanitize } from "./parse";
 
 const run = (body: string) => sectionize(body);
 
@@ -63,5 +63,69 @@ describe("sectionize", () => {
     const long = `T\n\n1. Introduction\n${"In this section the word abstract appears mid-sentence and the line keeps going well past the heading length limit. ".repeat(2)}`;
     const r = run(long);
     expect(r.sections.map((s) => s.heading)).toEqual(["Introduction"]);
+  });
+});
+
+describe("sectionizeAndSanitize(切分 + 逐节脱敏聚合,上传路由共用口径)", () => {
+  it("含邮箱/基金号样例返回脱敏 sections 且 details 聚合正确", () => {
+    const r = sectionizeAndSanitize(
+      "My Paper\n\n1. Introduction\nContact alice@example.edu for the data.\n\n2. Methods\nSupported by grant no. 123456.",
+    );
+    expect(r.sections.map((s) => s.heading)).toEqual(["Introduction", "Methods"]);
+    expect(r.sections[0].text).toContain("[EMAIL]");
+    expect(r.sections[0].text).not.toContain("alice@example.edu");
+    expect(r.details.EMAIL).toBe(1);
+    expect(r.details.GRANT).toBeGreaterThanOrEqual(1);
+    expect(r.redactions).toBe(Object.values(r.details).reduce((a, b) => a + b, 0));
+  });
+
+  it("title 与 authorBlockRemoved 透传 sectionize 结果", () => {
+    const r = sectionizeAndSanitize("My Paper\n\nAlice Smith\nSome University\n\n1. Introduction\nbody here");
+    expect(r.title).toBe("My Paper");
+    expect(r.authorBlockRemoved).toBe(true);
+    expect(JSON.stringify(r.sections)).not.toContain("Alice Smith");
+  });
+});
+
+describe("readUploadPayload(multipart/JSON 取文 + MAX_UPLOAD_MB 闸,上传路由共用)", () => {
+  it("JSON text 载荷解析出 text/title/targetJournal", async () => {
+    const req = new Request("http://localhost/api/projects", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "Manuscript body", title: "T", targetJournal: "J" }),
+    });
+    const r = await readUploadPayload(req);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.payload.rawText).toBe("Manuscript body");
+      expect(r.payload.title).toBe("T");
+      expect(r.payload.targetJournal).toBe("J");
+      expect(r.payload.fileName).toBeUndefined();
+    }
+  });
+
+  it("multipart 小文件走 extractTextFromFile 并带出 fileName", async () => {
+    const form = new FormData();
+    form.set("title", "T2");
+    form.set("file", new File(["txt content"], "paper.txt", { type: "text/plain" }));
+    const req = new Request("http://localhost/api/projects", { method: "POST", body: form });
+    const r = await readUploadPayload(req);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.payload.rawText).toBe("txt content");
+      expect(r.payload.fileName).toBe("paper.txt");
+    }
+  });
+
+  it("超限 multipart 返回明确错误(ok:false,状态 400)", async () => {
+    const form = new FormData();
+    form.set("file", new File([new ArrayBuffer(MAX_UPLOAD_MB * 1024 * 1024 + 1)], "big.pdf"));
+    const req = new Request("http://localhost/api/projects", { method: "POST", body: form });
+    const r = await readUploadPayload(req);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.status).toBe(400);
+      expect(r.error).toContain(`${MAX_UPLOAD_MB}MB 上限`);
+    }
   });
 });

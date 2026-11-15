@@ -17,11 +17,48 @@ const EXTRA_BODY: Record<string, unknown> = (() => {
   }
 })();
 
-const REQUEST_TIMEOUT_MS = 180_000;
-/** 瞬时网络错误(代理抖动/连接重置)自动重试 */
-const NETWORK_RETRIES = 2;
+/**
+ * 客户端超时,默认 55s:全部 LLM 路由 maxDuration=60(Vercel serverless),180s 的客户端
+ * 超时永远等不到结果就被平台杀掉。本地慢端点可用 LLM_TIMEOUT_MS 显式调高。
+ */
+export const REQUEST_TIMEOUT_MS = (() => {
+  const v = Number(process.env.LLM_TIMEOUT_MS);
+  return v > 0 ? v : 55_000;
+})();
+
+/** 统一重试规格:网络层错误与 429/500/502/503/504,至多重试 2 次(共 3 次尝试),退避 1.5s→3s */
+const MAX_RETRIES = 2;
+const RETRY_BACKOFF_MS = [1_500, 3_000];
+/** 瞬时服务端错误(限速/网关或上游过载);语义类 4xx(400/401/403 等)不重试,直接抛 */
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * 按「至多重试 2 次(共 3 次尝试),退避 1.5s→3s」的统一规格处理两类瞬时故障:
+ * 网络层错误(代理抖动/连接重置/超时)与 429/500/502/503/504(限速/网关过载)。
+ * 其余 4xx 是语义错误,原样返回交由调用方抛出,不重试。
+ */
+async function fetchWithRetry(body: string): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const res = await fetch(`${BASE_URL}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
+        body,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (RETRYABLE_STATUS.has(res.status) && attempt < MAX_RETRIES) {
+        await sleep(RETRY_BACKOFF_MS[attempt]);
+        continue;
+      }
+      return res;
+    } catch (e) {
+      if (attempt >= MAX_RETRIES) throw e;
+      await sleep(RETRY_BACKOFF_MS[attempt]);
+    }
+  }
+}
 
 export const isLlmConfigured = () => API_KEY.length > 0;
 
@@ -45,22 +82,7 @@ async function chat(messages: LlmMessage[], opts?: { json?: boolean }): Promise<
     else body[k] = v;
   }
 
-  let res: Response;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      res = await fetch(`${BASE_URL}/chat/completions`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      break;
-    } catch (e) {
-      // 仅重试网络层错误;达到上限或非网络错误则抛出
-      if (attempt >= NETWORK_RETRIES - 1) throw e;
-      await sleep(1500 * (attempt + 1));
-    }
-  }
+  const res = await fetchWithRetry(JSON.stringify(body));
 
   if (!res.ok && opts?.json && res.status === 400) {
     // 部分供应商不支持 response_format,降级重试
@@ -130,4 +152,32 @@ export async function chatText(system: string, user: string): Promise<string> {
     { role: "system", content: system },
     { role: "user", content: user },
   ]);
+}
+
+/**
+ * 有界并发映射:任意时刻最多 limit 个 fn 在跑,结果按 items 原序返回。
+ * 单项失败不吞其他项的结果:队列一定跑完(失败项记下第一个错误),全部结束后
+ * 才把该错误抛给调用方——逐项容错(如 Critique 逐段、文献多查询)在 fn 内部自行 try/catch。
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  let firstError: unknown;
+  const worker = async (): Promise<void> => {
+    while (next < items.length) {
+      const i = next++;
+      try {
+        results[i] = await fn(items[i], i);
+      } catch (e) {
+        firstError ??= e;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(Math.max(limit, 1), items.length) }, () => worker()));
+  if (firstError !== undefined) throw firstError;
+  return results;
 }

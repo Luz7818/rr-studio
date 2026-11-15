@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowRight, FilePlus2, Upload, X } from "lucide-react";
 import IconChip from "@/components/IconChip";
 import SegmentedControl from "@/components/SegmentedControl";
@@ -13,6 +13,14 @@ export default function Uploader({ onCreated }: { onCreated: (id: string) => voi
   const [mode, setMode] = useState<"file" | "paste">("file");
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
+  // dragenter/dragleave 计数:drag 事件在子元素间移动会成对触发 enter/leave,
+  // 「dragover 置 true / dragleave 直接收 false」会在掠过子元素时闪断一帧;
+  // 计数归零才算真正离开,drop 一律重置
+  const dragDepth = useRef(0);
+  const resetDrag = () => {
+    dragDepth.current = 0;
+    setDragging(false);
+  };
   const [pasteText, setPasteText] = useState("");
   const [title, setTitle] = useState("");
   const [targetJournal, setTargetJournal] = useState("");
@@ -87,22 +95,30 @@ export default function Uploader({ onCreated }: { onCreated: (id: string) => voi
         // a11y(RR4-8):拖放区用 label 包裹 sr-only 文件选择框——label 语义自动把点击与
         // 键盘激活(Enter/Space)转发给 input,读屏可从可见文本命名控件;sr-only 保持
         // 可 Tab 聚焦(原 hidden=display:none 连 Tab 都进不了),键盘焦点描边见
-        // globals.css .dropzone:has(:focus-visible)。视觉(样式类/拖拽行为)不变。
+        // globals.css .dropzone:has(:focus-visible)。拖拽行为后改为 depth 计数(见下)。
         <label
           htmlFor="uploader-file-input"
-          onDragOver={(e) => {
+          onDragEnter={(e) => {
             e.preventDefault();
+            dragDepth.current += 1;
             setDragging(true);
           }}
-          onDragLeave={() => setDragging(false)}
+          // dragover 的 preventDefault 必须保留(声明为可放置目标,否则 drop 不触发)
+          onDragOver={(e) => e.preventDefault()}
+          onDragLeave={() => {
+            dragDepth.current -= 1;
+            if (dragDepth.current <= 0) resetDrag();
+          }}
           onDrop={(e) => {
             e.preventDefault();
-            setDragging(false);
+            resetDrag();
             pickFile(e.dataTransfer.files?.[0]);
           }}
-          className={`dropzone block group cursor-pointer rounded-2xl border border-dashed px-6 py-10 text-center transition ${
+          className={`dropzone block group cursor-pointer rounded-2xl border border-dashed px-6 py-10 text-center transition duration-(--dur-2) ease-(--ease-out) ${
             dragging
-              ? "border-accent bg-accent-soft/60"
+              ? // 整块向内一沉的接住感:scale-[0.995] 是独立 scale 属性,在裸 transition
+                // 的覆盖清单(transform, translate, scale, rotate…)内,感知阈上但不晃
+                "scale-[0.995] border-accent bg-accent-soft/60"
               : "border-line bg-dots-faint hover:border-accent/60 hover:bg-accent-soft/30"
           }`}
         >

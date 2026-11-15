@@ -6,7 +6,7 @@ import {
   createSupabaseServerClient,
   isSupabaseConfigured,
 } from "./supabase/server";
-import { localStore } from "./store";
+import { atomicWriteJson, localStore } from "./store";
 import type { CritiqueReport, Project, ProjectMeta, ReviewerReport, Revision } from "./types";
 
 /**
@@ -94,6 +94,53 @@ function indexPath(root: string): string {
 
 type ShareIndex = Record<string, string[]>;
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const INDEX_LOCK_TIMEOUT_MS = 2_000;
+const INDEX_LOCK_POLL_MS = 25;
+/** 崩溃残留的陈旧锁判定阈值:mtime 超过该值视为持锁者已死,接管 unlink */
+const STALE_LOCK_MS = 5_000;
+
+async function acquireIndexLock(lockPath: string): Promise<fs.FileHandle> {
+  const deadline = Date.now() + INDEX_LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      // wx = O_EXCL 独占创建,Windows 同样生效:并发取锁只有一个成功
+      return await fs.open(lockPath, "wx");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException)?.code !== "EEXIST") throw e;
+    }
+    let staleTakenOver = false;
+    try {
+      const st = await fs.stat(lockPath);
+      staleTakenOver = Date.now() - st.mtimeMs > STALE_LOCK_MS;
+    } catch {
+      // stat 失败(锁恰被释放):下一轮直接重试 open
+    }
+    if (staleTakenOver) {
+      await fs.unlink(lockPath).catch(() => {});
+      continue;
+    }
+    if (Date.now() >= deadline) throw new Error("分享索引锁获取超时,请重试");
+    await sleep(INDEX_LOCK_POLL_MS);
+  }
+}
+
+/**
+ * index.json 读-改-写的互斥闸:addToIndex 是读-改-写,tmp+rename 只消撕裂读,
+ * 不消「后写者整包覆盖先写者 token」的丢项,必须串行化。finally 关句柄并 unlink 释放。
+ */
+export async function withIndexLock<T>(root: string, fn: () => Promise<T>): Promise<T> {
+  await fs.mkdir(root, { recursive: true });
+  const lockPath = path.join(root, "index.lock");
+  const handle = await acquireIndexLock(lockPath);
+  try {
+    return await fn();
+  } finally {
+    await handle.close().catch(() => {});
+    await fs.unlink(lockPath).catch(() => {});
+  }
+}
+
 async function readIndex(root: string): Promise<ShareIndex> {
   try {
     return JSON.parse(await fs.readFile(indexPath(root), "utf8")) as ShareIndex;
@@ -102,13 +149,56 @@ async function readIndex(root: string): Promise<ShareIndex> {
   }
 }
 
+/** 仅应在 withIndexLock 内调用(读-改-写非原子);写回用唯一 tmp+rename 防撕裂 */
 async function addToIndex(root: string, projectId: string, token: string): Promise<void> {
   const idx = await readIndex(root);
   const list = idx[projectId] ?? [];
   if (list.includes(token)) return;
   await fs.mkdir(root, { recursive: true });
   idx[projectId] = [...list, token];
-  await fs.writeFile(indexPath(root), JSON.stringify(idx), "utf8");
+  await atomicWriteJson(indexPath(root), JSON.stringify(idx));
+}
+
+/**
+ * 过期/已撤销分享的跨项目清扫(修全,不只当前项目):删记录文件并剪除 index 悬挂项,
+ * 否则 TTL 之上再无清理,.data/shares 永久堆积。仅应在 withIndexLock 内调用。
+ * 整体 try/catch:fs 失败仅跳过本次清扫(删除失败的 token 保留 index 项,下次再试),
+ * 绝不阻断 createShare 主流程。
+ */
+async function sweepExpiredShares(root: string): Promise<void> {
+  try {
+    const idx = await readIndex(root);
+    const now = Date.now();
+    let changed = false;
+    const next: ShareIndex = {};
+    for (const [projectId, tokens] of Object.entries(idx)) {
+      const kept: string[] = [];
+      for (const token of tokens) {
+        const rec = await localShares.read(token, root);
+        const dead = rec !== null && (isExpired(rec, now) || rec.revokedAt !== null);
+        if (!dead && rec !== null) {
+          kept.push(token);
+          continue;
+        }
+        if (rec !== null) {
+          try {
+            await fs.unlink(recordPath(token, root));
+          } catch {
+            kept.push(token); // 删除失败:保留 index 项,下次清扫重试
+            continue;
+          }
+        }
+        changed = true; // dead 已删或悬挂项(rec 为 null)直接剪除
+      }
+      if (kept.length > 0) next[projectId] = kept;
+      else if (tokens.length > 0) changed = true;
+    }
+    if (!changed) return;
+    await fs.mkdir(root, { recursive: true });
+    await atomicWriteJson(indexPath(root), JSON.stringify(next));
+  } catch {
+    // 清扫失败不影响创建主流程
+  }
 }
 
 const localShares = {
@@ -169,7 +259,11 @@ export async function createShare(
   };
   if (!isSupabaseConfigured()) {
     await localShares.write(rec, localRoot);
-    await addToIndex(localRoot, projectId, rec.token);
+    // 读-改-写整体置于锁内;顺带跨项目清扫过期/撤销分享(失败仅跳过,不阻断)
+    await withIndexLock(localRoot, async () => {
+      await sweepExpiredShares(localRoot);
+      await addToIndex(localRoot, projectId, rec.token);
+    });
     return rec;
   }
   const supabase = (await createSupabaseServerClient())!;

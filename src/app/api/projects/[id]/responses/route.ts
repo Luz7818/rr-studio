@@ -4,6 +4,7 @@ import { polishResponsePrompt } from "@/lib/prompts";
 import { mockPolish } from "@/lib/mocks";
 import { getApiContext } from "@/lib/auth";
 import { consumeLlmCalls, guardLlmQuota } from "@/lib/quota";
+import { pickThreadInput } from "@/lib/threads";
 import type { ResponseThread } from "@/lib/types";
 
 export const maxDuration = 60;
@@ -33,7 +34,9 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
       }
       existing.updatedAt = new Date().toISOString();
     } else {
-      project.responses.push({ ...incoming, updatedAt: new Date().toISOString() });
+      // 新线程过白名单闸:额外字段不入库,updatedAt 服务端生成
+      const thread = pickThreadInput(incoming);
+      if (thread) project.responses.push(thread);
     }
   }
 

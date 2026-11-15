@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import {
@@ -129,11 +129,22 @@ function CopyButton({ text, label = "复制" }: { text: string; label?: string }
           : "border-line text-ink-soft hover:border-accent/40 hover:text-accent"
       }`}
     >
-      {copied ? (
-        <Check key="copied" className="icon-pop h-3 w-3" strokeWidth={2.5} />
-      ) : (
-        <Copy className="h-3 w-3" strokeWidth={1.75} />
-      )}
+      {/* Copy/Check 恒尺寸叠放交叉淡切:高频回执不卸载重挂、容器不跳(icon-pop 让位给低频的
+          流水线完成时刻);scale 写进 transform 而非独立 scale 属性才落 transition(ConfirmDialog 同款) */}
+      <span className="relative inline-block h-3 w-3" aria-hidden>
+        <Copy
+          className={`absolute inset-0 h-3 w-3 transition-[opacity,transform] duration-(--dur-1) ease-(--ease-out) ${
+            copied ? "opacity-0 [transform:scale(0.6)]" : "opacity-100 [transform:scale(1)]"
+          }`}
+          strokeWidth={1.75}
+        />
+        <Check
+          className={`absolute inset-0 h-3 w-3 transition-[opacity,transform] duration-(--dur-1) ease-(--ease-out) ${
+            copied ? "opacity-100 [transform:scale(1)]" : "opacity-0 [transform:scale(0.6)]"
+          }`}
+          strokeWidth={2.5}
+        />
+      </span>
       {copied ? "已复制" : label}
     </button>
   );
@@ -190,7 +201,15 @@ function StepBadge({
   }
   return (
     <span className={`inline-flex items-center gap-1.5 text-xs ${tone} ${state}`}>
-      {done ? check : <span className="h-3.5 w-3.5 rounded-full border border-line" aria-hidden />}
+      {/* 未完成:当前步挂呼吸点(「进行中」),其余步挂空心占位;完成瞬间呼吸点卸载,
+          Check 经上方 key 重挂载以 icon-pop 接棒——两个时刻在时间线上首尾相接 */}
+      {done ? (
+        check
+      ) : current ? (
+        <span className="pulse-dot h-1.5 w-1.5 rounded-full bg-accent" aria-hidden />
+      ) : (
+        <span className="h-3.5 w-3.5 rounded-full border border-line" aria-hidden />
+      )}
       {label}
     </span>
   );
@@ -239,6 +258,10 @@ export default function Workspace() {
     TABS.some((x) => x.key === paramTab) ? (paramTab as Tab) : "overview",
   );
   const switchTab = (t: Tab, motion: boolean) => {
+    // 新旧页签在 TABS 里的索引差给出方向:1 = 向右翻(内容自右入)、-1 = 向左翻、0 = 原地
+    const prev = TABS.findIndex((x) => x.key === tab);
+    const next = TABS.findIndex((x) => x.key === t);
+    setTabDir(Math.sign(next - prev));
     setTabMotion(motion);
     setTab(t);
   };
@@ -252,6 +275,8 @@ export default function Workspace() {
   }, [tab]);
   /** 本次切签是否由指针触发:键盘(数字键 1–7)切签直跳不加动画(DESIGN 动效纪律) */
   const [tabMotion, setTabMotion] = useState(true);
+  /** 本次切签方向(1/-1/0):页签容器 rise-in-x 的入场横向起点 --enter-x = dir * 8px */
+  const [tabDir, setTabDir] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [severityFilter, setSeverityFilter] = useState<"all" | Severity>("all");
@@ -633,6 +658,8 @@ export default function Workspace() {
               titleOnFocus.current = e.target.value;
             }}
             onBlur={async (e) => {
+              // 失焦回到标题开头:原生 input 会停在光标所在的尾部截断态,像被截成了两半
+              e.target.scrollLeft = 0;
               const v = e.target.value.trim();
               if (v && v !== titleOnFocus.current) {
                 const ok = await patchProject({ title: v });
@@ -643,9 +670,10 @@ export default function Workspace() {
               }
             }}
             aria-label="稿件标题"
+            title={project.title}
             className="min-w-0 flex-1 rounded-2xl border border-transparent px-2 py-1 text-xl font-semibold tracking-tight transition hover:border-line focus:border-accent/50 focus:outline-none"
           />
-          {titleSaved && <span className="rise-in text-xs text-emerald-600">已保存</span>}
+          {titleSaved && <span className="receipt-cycle text-xs text-emerald-600">已保存</span>}
           <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${STATUS_STYLE[project.status] ?? "border-line bg-band text-ink-soft"}`}>
             {STATUS_LABEL[project.status] ?? project.status}
           </span>
@@ -693,7 +721,9 @@ export default function Workspace() {
           ))}
         </div>
         {shareOpen && (
-          <div className="rise-in mt-3 rounded-2xl border border-line bg-white p-4">
+          // 来源感知入场:触发按钮在上方,origin-top 让弹层沿触发方向展开而非自中心冒出
+          // (一行 origin 已足够,不做精确到触发点的 getBoundingClientRect 测量)
+          <div className="enter-fade origin-top duration-(--dur-2) mt-3 rounded-2xl border border-line bg-white p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-medium text-ink">只读分享链接</p>
               <button
@@ -707,7 +737,15 @@ export default function Workspace() {
             {shareLink && (
               <p className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-band px-3 py-2 text-xs">
                 <Link2 className="h-3.5 w-3.5 shrink-0 text-accent" strokeWidth={1.75} />
-                <code className="min-w-0 flex-1 truncate text-ink-soft">{shareLink}</code>
+                <a
+                  href={shareLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={shareLink}
+                  className="min-w-0 flex-1 truncate text-ink-soft transition hover:text-accent"
+                >
+                  <code>{shareLink}</code>
+                </a>
                 <CopyButton text={shareLink} label="复制链接" />
               </p>
             )}
@@ -776,8 +814,14 @@ export default function Workspace() {
         </div>
       </div>
 
-      {/* key 挂在页签上:指针切签轻过渡;键盘切签 data-still 直显 */}
-      <div key={tab} className="rise-in" data-still={!tabMotion}>
+      {/* key 挂在页签上:指针切签横向轻过渡(--enter-x 按 TABS 索引差暗示方向,8px/240ms 只指方向不抢内容);
+          键盘切签 data-still 直跳,残留 --enter-x 无害 */}
+      <div
+        key={tab}
+        className="rise-in-x"
+        data-still={!tabMotion}
+        style={{ "--enter-x": `${tabDir * 8}px` } as CSSProperties}
+      >
       {tab === "overview" && (
         <div className="space-y-5">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -992,8 +1036,16 @@ export default function Workspace() {
                   <li
                     key={item.id}
                     style={{ animationDelay: `${Math.min(i * 30, 240)}ms` }}
-                    className={`stagger group/crit p-4 transition hover:bg-band/40 ${item.adopted ? "bg-emerald-50/40" : ""}`}
+                    // hover 底色已由焦点竖条替代(一个交互时刻一个动效主体);采纳行 emerald 底为语义色,零动画
+                    className={`stagger group/crit relative p-4 ${item.adopted ? "bg-emerald-50/40" : ""}`}
                   >
+                    {/* 焦点竖条:常态 scaleY(0)、origin-top,悬停时自上向下生长(阅读方向一致)。
+                        scale-y-* 是独立 scale 属性落不了 transition,须写进 transform(ConfirmDialog 同款);
+                        Tailwind v4 hover 变体自带 @media(hover:hover) 闸(同 card-lift 模式) */}
+                    <span
+                      aria-hidden
+                      className="absolute inset-y-2 left-0 w-0.5 origin-top rounded-full bg-accent [transform:scaleY(0)] transition-transform duration-(--dur-1) ease-(--ease-out) group-hover/crit:[transform:scaleY(1)]"
+                    />
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="w-6 shrink-0 text-xs font-medium tabular-nums text-ink-faint">
                         {String(i + 1).padStart(2, "0")}
@@ -1269,7 +1321,7 @@ export default function Workspace() {
                     </span>
                     <span className="text-[13px] font-medium">{t.reviewer}</span>
                     {savedIds.has(t.commentId) && (
-                      <span className="rise-in text-xs text-emerald-600">已保存</span>
+                      <span className="receipt-cycle text-xs text-emerald-600">已保存</span>
                     )}
                     <div className="ml-auto flex gap-2">
                       <CopyButton text={t.polished || t.draft} label={t.polished ? "复制打磨稿" : "复制草稿"} />

@@ -30,12 +30,17 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     return NextResponse.json({ error: "尚未检索文献,请先执行文献对标" }, { status: 400 });
   }
 
-  const body = fmt.render(papers);
-  return new NextResponse(`${body}\n`, {
-    headers: {
-      "Content-Type": "text/plain; charset=utf-8",
-      "Content-Disposition": `attachment; filename="citations-${fmt.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${id.slice(0, 8)}.${fmt.ext}"`,
-      "Cache-Control": "no-store",
-    },
-  });
+  // 渲染段包 try/catch:导出是 <a href> 直链导航,未捕获异常会落 HTML 500 整页打断工作台
+  try {
+    const body = fmt.render(papers);
+    return new NextResponse(`${body}\n`, {
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Content-Disposition": `attachment; filename="citations-${fmt.label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${id.slice(0, 8)}.${fmt.ext}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "导出失败" }, { status: 500 });
+  }
 }

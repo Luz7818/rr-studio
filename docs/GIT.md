@@ -4,7 +4,8 @@
 
 ## 当前状态与分支策略
 
-- 远端**未配置**(复核:`git remote -v` 为空)。配置远端后:主分支 `main`,单人开发直接提交
+- 远端已配置:`origin = git@github.com:Luz7818/rr-studio.git`(复核:`git remote -v`),
+  `main` 跟踪 `origin/main`,推送后 CI 自动跑。主分支 `main`,单人开发直接提交
   `main`;多人或实验性改动开 `feat/<主题>` 短分支,合入即删。
 - 提交前门禁:`npm run lint` + `npm run build` + `LLM_API_KEY= npm run smoke` 全绿。
 

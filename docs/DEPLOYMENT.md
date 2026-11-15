@@ -36,10 +36,12 @@ Dashboard → Settings → Environment Variables 至少配置:
 | `LLM_API_KEY` | 是(否则线上只有演示模式) | OpenAI 兼容供应商 |
 | `LLM_BASE_URL` `LLM_MODEL` | 建议 | 不填走智谱默认 |
 | `LLM_EXTRA_BODY` | 供应商需要时 | JSON 字符串,见 `.env.example` |
+| `LLM_TIMEOUT_MS` | 否 | 单次 LLM 请求客户端超时,默认 55000(全部 LLM 路由 maxDuration=60,调高无意义;仅自托管慢端点按需调整) |
 | `NEXT_PUBLIC_SUPABASE_URL` 等 | SaaS 时 | 见下节 |
 
-注意:本地 `.data/` 存储在 Vercel 上**不可用**(文件系统只读、实例不共享)。数据根硬编码在
-`src/lib/store.ts:24`(`process.cwd()/.data`,无法外接存储),演示模式的写步(上传稿件落库)在线上
+注意:本地 `.data/` 存储在 Vercel 上**不可用**(文件系统只读、实例不共享)。数据根默认
+`src/lib/store.ts:25` 的 `process.cwd()/.data`(`createLocalStore(root)` 工厂已支持代码级注入,
+但未接环境变量,运行期无法外接存储),演示模式的写步(上传稿件落库)在线上
 同样必挂——「纯演示可在 Vercel 跑」不成立(线上 smoke 曾实测写步失败)。两条修法:**本地模式仅限
 自托管**(有持久文件系统);**线上部署必须完成 Supabase 接入**(SaaS 模式)再开放注册。
 

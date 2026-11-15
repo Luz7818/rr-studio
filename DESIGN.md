@@ -116,30 +116,45 @@
   `--ease-spring`(一次到达可轻微过冲,滑块/勾选回执用)/`--ease-in`(= linear,循环/进度类语义占位);
   四档时长 `--dur-1..4` = 120/180/240/300ms,UI 动效一律 ≤ 300ms。新增过渡一律引用变量,
   不在规则内写裸 `cubic-bezier` 或裸秒数;超四档的豁免(bar-fill 0.6s、reveal 0.65s、shimmer 1.5s
-  循环周期)在 globals.css 逐处带理由注释。
-- 数据条一律用 `FillBar` 组件(挂载从 0 填充到目标宽度);弹层入场 `.pop-in`,退场淡出由
-  `ConfirmDialog` 内建(130ms,reduced-motion 直关)。
-- 微交互:按压 `.press`(active `scale(0.97)`);内容块进入 `.rise-in`;列表交错 `.stagger`
-  (30–80ms 间隔,上限 240ms);数据条 `FillBar`(scaleX 从左生长,不动画 width);busy 按钮
-  `.spinner`(currentColor);流水线步骤徽章完成时 Check 以 `.icon-pop` 弹入一次;
+  与呼吸点 2s 的循环周期、receipt-cycle 1.6s 的停留窗口)在 globals.css 逐处带理由注释。
+- 数据条一律用 `FillBar` 组件(挂载从 0 填充到目标宽度)。弹层入场退场走可中断基类
+  `.enter-fade`(面板)/`.enter-fade-overlay`(遮罩):`@starting-style` 定起点,基类只写
+  transition-property + timing-function,时长由消费方 `duration-(--dur-*)` 单点提供
+  (入场 --dur-2、退场 --dur-1,退场快于入场);**只许挂在交互后才出现的弹层上**
+  (transition 对首次渲染同样生效,常驻元素会整屏播一遍),`.pop-in` 已退役。
+  reduced-motion 直关由 ConfirmDialog 内建保持。
+- 微交互:按压 `.press`(active `scale(0.97)`);内容块进入 `.rise-in`;横移入场 `.rise-in-x`
+  (方向由消费方写 `--enter-x`,工作台页签按新旧索引差给 ±8px,只指方向不抢内容);列表交错
+  `.stagger`(30–80ms 间隔,上限 240ms);数据条 `FillBar`(scaleX 从左生长,不动画 width);
+  busy 按钮 `.spinner`(currentColor);进行中状态呼吸点 `.pulse-dot`(只动 opacity,2s linear,
+  每视图至多一个,spinner/shimmer 属按钮与骨架可与它同屏);流水线步骤徽章完成时 Check 以
+  `.icon-pop` 弹入一次;「已保存」回执 `.receipt-cycle`(一段动画包办入场→停留→退场,
+  消费方免写两个 setTimeout,总时长与 Workspace 的 1600ms 写死互为同步约束);列表行 hover
+  焦点竖条(常态 scaleY(0)、hover 自上向下生长,替代 hover 底色——一个交互时刻一个动效主体);
+  CopyButton Copy/Check 恒尺寸叠放交叉淡切(高频回执不卸载重挂,`icon-pop` 让位给低频时刻);
+  上传拖放拖住整块 `scale-[0.995]` 一沉(dragenter/leave 用计数防子元素间闪断);
   实底按钮悬停 `-1px` 浮起、按压归位(`.btn-primary`/`.btn-dark` 自带);行内链接划线
   `.link-fx`(scaleX 从左划入);骨架屏 shimmer(`.skeleton::after` 白光扫过);意见引用块
   悬停点亮(容器 group + 边框变色);分段控件活动块 transform 带 ~12% 过冲(`--ease-spring`,
   width 部分仍 `--ease-out`,240ms);极光底图 26s 漂移(`.page-deco`);空态插画小幅漂浮
-  (`.float-soft-xs`);Logo 悬停微倾(-6°)。
-- 键盘触发的状态变化不加动画:页签数字键 1–7 直跳;count-up 只用于洞察页统计卡,
-  `prefers-reduced-motion` 时直显终值。
+  (`.float-soft-xs`);Logo 悬停微倾(-6°)。同一元素上持续运行的 CSS 动画会按级联规则
+  覆盖 hover 的 transform 声明——漂浮与倾斜叠加须分层(外层漂浮、内层倾斜,落地页 mockup)。
+- 键盘触发的状态变化不加动画:页签数字键 1–7 直跳(残留 `--enter-x` 无害);count-up 只用于
+  洞察页统计卡,且与数据条 `.bar-fill` 同节奏(600ms,`insights/page.tsx` 的 RHYTHM_MS 归一,
+  单边改时长须两处同步),`prefers-reduced-motion` 时直显终值。
 - 尊重 `prefers-reduced-motion`(globals 已全局降级,`.page-deco` 装饰层整层退出);
   不引第三方动画库;只动 transform/opacity,禁止 `transition: all` 与 width/height 动画
   (SegmentedControl 活动块的 width 是已登记的例外:小面积绝对定位元素)。
 
 ## 交互组件
 
-- **确认弹窗**:统一用 `components/ConfirmDialog.tsx`(遮罩 blur + pop-in 面板,退场淡出,
-  Tab 焦点圈内循环,Escape/点遮罩取消,危险操作红色确认),禁止新写 `window.confirm`。
+- **确认弹窗**:统一用 `components/ConfirmDialog.tsx`(遮罩 blur + `.enter-fade` 面板,
+  入场 180ms/退场 120ms 退场快于入场且落在 130ms 卸载窗口内,Tab 焦点圈内循环,
+  Escape/点遮罩取消,危险操作红色确认),禁止新写 `window.confirm`。
 - **分段控件**:统一用 `components/SegmentedControl.tsx`(滑动白胶囊),禁止手写瞬时切换的
   `bg-band` 按钮组;数据条统一用 `components/FillBar.tsx`。
-- **空态**:纯文字 + 可选行动按钮(`EmptyState`),不放装饰图标。
+- **空态**:统一 `EmptyArt` 插画(品牌母题「稿件 × 判定勾」静音版,仅令牌色,`.float-soft-xs`
+  小幅漂浮)+ 文字提示与可选行动(`Workspace` 内联 `EmptyState`),不放 Lucide/emoji 装饰图标。
 - **加载态**:busy 按钮/空态行动按钮内嵌 `.spinner`;页面初始加载用 `.skeleton` 脉冲。
 
 ## 图标与品牌

@@ -1,5 +1,6 @@
 import { extractText } from "unpdf";
 import mammoth from "mammoth";
+import { sanitizeText } from "./sanitize";
 import type { Section } from "./types";
 
 /** 上传文件大小上限(MB),前端 Uploader 与 API 路由双侧共用同一数值 */
@@ -131,4 +132,81 @@ export async function extractTextFromFile(file: File): Promise<string> {
     throw new Error("暂不支持旧版 .doc,请另存为 .docx 或 PDF");
   }
   return buf.toString("utf8");
+}
+
+export interface UploadPayload {
+  rawText: string;
+  title: string;
+  targetJournal: string;
+  fileName?: string;
+}
+
+export type ReadUploadResult =
+  | { ok: true; payload: UploadPayload }
+  | { ok: false; status: number; error: string };
+
+/**
+ * 从上传请求体中取出稿件原文:multipart 走文件解析,否则按 JSON `{ text }` 读取。
+ * 文件超过 MAX_UPLOAD_MB 时返回 ok:false(闸口单点收口,projects 与 revision 路由共用);
+ * 其余取文错误(非法 JSON/不支持的格式)照常抛出,由路由 catch 统一转 500。
+ */
+export async function readUploadPayload(req: Request): Promise<ReadUploadResult> {
+  const ct = req.headers.get("content-type") ?? "";
+  if (ct.includes("multipart/form-data")) {
+    const form = await req.formData();
+    const title = String(form.get("title") ?? "");
+    const targetJournal = String(form.get("targetJournal") ?? "");
+    let rawText = "";
+    let fileName: string | undefined;
+    const file = form.get("file");
+    if (file && typeof file === "object" && "arrayBuffer" in file) {
+      const f = file as File;
+      if (f.size > MAX_UPLOAD_MB * 1024 * 1024) {
+        return {
+          ok: false,
+          status: 400,
+          error: `文件超过 ${MAX_UPLOAD_MB}MB 上限,请拆分或压缩后上传`,
+        };
+      }
+      fileName = f.name;
+      rawText = await extractTextFromFile(f);
+    }
+    return { ok: true, payload: { rawText, title, targetJournal, fileName } };
+  }
+  const body = (await req.json()) as { text?: string; title?: string; targetJournal?: string };
+  return {
+    ok: true,
+    payload: {
+      rawText: String(body.text ?? ""),
+      title: String(body.title ?? ""),
+      targetJournal: String(body.targetJournal ?? ""),
+    },
+  };
+}
+
+export interface SanitizedParseResult {
+  title: string;
+  /** 已脱敏的章节(可直接入库) */
+  sections: Section[];
+  redactions: number;
+  /** 全部章节脱敏明细聚合 */
+  details: Record<string, number>;
+  authorBlockRemoved: boolean;
+}
+
+/** sectionize 切分后逐节脱敏并聚合统计;projects 与 revision 路由共用同一口径 */
+export function sectionizeAndSanitize(rawText: string): SanitizedParseResult {
+  const parsed = sectionize(rawText);
+  const sections: Section[] = [];
+  const details: Record<string, number> = {};
+  let redactions = 0;
+  for (const sec of parsed.sections) {
+    const { text, report } = sanitizeText(sec.text);
+    redactions += report.redactions;
+    for (const [k, v] of Object.entries(report.details)) {
+      details[k] = (details[k] ?? 0) + v;
+    }
+    sections.push({ ...sec, text });
+  }
+  return { title: parsed.title, sections, redactions, details, authorBlockRemoved: parsed.authorBlockRemoved };
 }
