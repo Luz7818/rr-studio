@@ -50,7 +50,7 @@ LLM_MODEL=glm-4.6
 5. 「回复审稿人」页签 → 任选一条写草稿 → 「AI 打磨回复」。
 6. 「组会汇报」页签 → 生成 → 「下载 PPTX」,用 PowerPoint/WPS 打开,演讲者视图应见讲稿。
 
-批零验证(代替以上手工步骤):
+批量验证(代替以上手工步骤):
 
 ```bash
 LLM_API_KEY= npm run smoke

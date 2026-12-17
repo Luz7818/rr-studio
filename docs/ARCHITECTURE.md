@@ -4,8 +4,9 @@
 
 ## 总体架构
 
-Next.js 16 App Router 单体全栈:同一进程承载 React 页面(Static/PPR)与 Route Handlers
-(Node runtime API)。无独立后端。两条运行主线:
+Next.js 16 App Router 单体全栈:同一进程承载 React 页面与 Route Handlers(Node runtime API)。
+根布局声明 `force-dynamic`,全部页面按请求渲染(`next.config.ts` 关闭 PPR;构建输出除
+`icon.svg`/`opengraph-image` 外均为动态路由)。无独立后端。两条运行主线:
 
 - **请求线**:浏览器 → `src/proxy.ts`(SaaS 模式下校验会话、放行公开页)→ 页面或 API →
   `getApiContext()`(鉴权 + 选存储)→ 存储 → 响应。
@@ -39,8 +40,11 @@ src/
 │   ├── privacy/          隐私说明页(公开)
 │   ├── projects/[id]/    流水线工作台(7 页签)
 │   ├── s/[token]/        只读分享页(公开,token 校验不过 404)
-│   ├── layout.tsx        根布局:侧栏外壳 + 元数据/OG
-│   └── page.tsx          首页:本地模式=仪表盘,SaaS 未登录=落地页
+│   ├── layout.tsx        根布局:元数据/OG + 按会话分壳(营销壳/应用壳),force-dynamic
+│   ├── page.tsx          首页:本地模式=仪表盘,SaaS 未登录=落地页
+│   ├── globals.css       Tailwind v4 令牌与全局样式
+│   ├── icon.svg / favicon.ico   站点图标(icon.svg 优先)
+│   └── opengraph-image.tsx      OG 卡(构建期静态生成)
 ├── components/           可复用 UI(16 个,逐个职责见 docs/PAGE-STRUCTURE.md 组件表)
 ├── lib/                  核心逻辑(见下)
 ├── types/                mammoth 类型 shim

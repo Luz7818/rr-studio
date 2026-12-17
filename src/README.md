@@ -13,11 +13,11 @@
 | 文件 | 干什么 | 备注 |
 |---|---|---|
 | `proxy.ts` | SaaS 模式路由保护(未登录跳登录页) | Next 16 约定,勿改名 middleware.ts |
-| `app/layout.tsx` | 根布局:侧栏外壳、元数据/OG | 服务端读会话 |
+| `app/layout.tsx` | 根布局:元数据/OG、按会话分壳(营销壳/应用壳) | 服务端读会话,`force-dynamic` |
 | `app/page.tsx` | 首页分流:本地=仪表盘,SaaS 未登录=落地页 | |
 | `app/globals.css` | Tailwind v4 令牌与全局样式 | 令牌清单见 DESIGN.md |
 | `app/icon.svg` | favicon | |
-| `favicon.ico` | 脚手架遗留 favicon | 优先级低于 icon.svg,可删 |
+| `app/favicon.ico` | 脚手架遗留 favicon | 优先级低于 icon.svg,可删 |
 
 `app/` 其余为页面目录(login/signup/pricing/insights/projects/guide/changelog/privacy/s)与
 `api/`(25 个 Route Handler,逐个职责见 `docs/ARCHITECTURE.md` 路由表)、`auth/`(确认回调)。

@@ -9,12 +9,12 @@
 | `/` | `app/page.tsx` | 本地模式=仪表盘;SaaS 未登录=落地页 | 服务端判 `getSessionUser` |
 | `/projects/[id]` | `app/projects/[id]/page.tsx` | 流水线工作台(Suspense 包 Workspace) | `GET /api/projects/[id]` |
 | `/insights` | `app/insights/page.tsx` | 审稿洞察 | `GET /api/insights` |
-| `/pricing` | `app/pricing/page.tsx` | 定价(公开) | 静态 |
+| `/pricing` | `app/pricing/page.tsx` | 定价(公开) | 静态文案(无 API) |
 | `/login` `signup` | 各自 `page.tsx` | 认证表单 | `POST /api/auth/*` |
 | `/auth/callback` | `app/auth/callback/route.ts` | 邮箱确认回调(非页面) | code 换 session |
-| `/guide` | `app/guide/page.tsx` | 使用指南(七步流水线) | 静态 |
-| `/changelog` | `app/changelog/page.tsx` | 更新日志(用户视角亮点) | 静态 |
-| `/privacy` | `app/privacy/page.tsx` | 隐私说明 | 静态 |
+| `/guide` | `app/guide/page.tsx` | 使用指南(七步流水线) | 静态文案(无 API) |
+| `/changelog` | `app/changelog/page.tsx` | 更新日志(用户视角亮点) | 静态文案(无 API) |
+| `/privacy` | `app/privacy/page.tsx` | 隐私说明 | 静态文案(无 API) |
 | `/s/[token]` | `app/s/[token]/page.tsx` | 只读分享页(token 校验不过 404;隐藏导航) | 公开兑换 |
 
 公开性由 `src/proxy.ts` 控制:`/`、`/pricing`、`/privacy`、`/guide`、`/changelog` 与 `/s/*`

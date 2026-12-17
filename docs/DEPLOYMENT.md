@@ -16,7 +16,7 @@
       → SMTP 配置自定义发信(Resend/阿里云邮件推送均可)。
 - [ ] **错误上报(可选)**:接 Sentry 或类似工具;当前服务端错误仅透出到 API 响应与日志。
 - [ ] **域名与引流**:挂 luzzz.me 子路径/子域,落地页 OG 卡片实测(https://www.opengraph.xyz)。
-- [ ] **免费限额核对**:`FREE_MONTHLY_LIMIT`(稿件数,`lib/quota.ts`)与 `FREE_LLM_MONTHLY_LIMIT`
+- [ ] **免费限额核对**:`FREE_MONTHLY_LIMIT`(稿件数,`src/lib/quota.ts`)与 `FREE_LLM_MONTHLY_LIMIT`
       (LLM 次数,默认 60,可环境变量覆盖)是否符合定价页承诺。
 - [ ] **SaaS 全链路验收**(需真实 Supabase):注册(邀请码)→ 第 2 篇 403 → SQL 升 Pro 解锁 →
       LLM 跑满 61 次第 61 次被 403 → 两个账号互不可见稿件(RLS)。
@@ -37,10 +37,12 @@ Dashboard → Settings → Environment Variables 至少配置:
 | `LLM_BASE_URL` `LLM_MODEL` | 建议 | 不填走智谱默认 |
 | `LLM_EXTRA_BODY` | 供应商需要时 | JSON 字符串,见 `.env.example` |
 | `LLM_TIMEOUT_MS` | 否 | 单次 LLM 请求客户端超时,默认 55000(全部 LLM 路由 maxDuration=60,调高无意义;仅自托管慢端点按需调整) |
+| `NEXT_PUBLIC_SITE_URL` | 否 | 站点公开地址(如 `https://<域名>`),用作根布局 `metadataBase`/OG 链接;不填退回 `http://localhost:3000` |
+| `FREE_LLM_MONTHLY_LIMIT` | 否 | SaaS 免费档每月 LLM 次数上限,默认 60;Pro/Lab 不限 |
 | `NEXT_PUBLIC_SUPABASE_URL` 等 | SaaS 时 | 见下节 |
 
 注意:本地 `.data/` 存储在 Vercel 上**不可用**(文件系统只读、实例不共享)。数据根默认
-`src/lib/store.ts:25` 的 `process.cwd()/.data`(`createLocalStore(root)` 工厂已支持代码级注入,
+`src/lib/store.ts:25` 的 `process.cwd()/.data/projects`(`createLocalStore(root)` 工厂已支持代码级注入,
 但未接环境变量,运行期无法外接存储),演示模式的写步(上传稿件落库)在线上
 同样必挂——「纯演示可在 Vercel 跑」不成立(线上 smoke 曾实测写步失败)。两条修法:**本地模式仅限
 自托管**(有持久文件系统);**线上部署必须完成 Supabase 接入**(SaaS 模式)再开放注册。
